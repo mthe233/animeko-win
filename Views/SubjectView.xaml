@@ -1,0 +1,55 @@
+<UserControl x:Class="AnimekoWin.Views.SubjectView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <Button DockPanel.Dock="Left" Style="{StaticResource Link}" Content="← 返回" Click="OnBack" />
+            <TextBlock x:Name="Status" DockPanel.Dock="Right" Style="{StaticResource Muted}" VerticalAlignment="Center" />
+            <TextBlock x:Name="Title" Style="{StaticResource H1}" Margin="12,0,0,0" VerticalAlignment="Center" Text="条目详情" />
+        </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,12,0">
+                <DockPanel Margin="0,0,0,14">
+                    <Border DockPanel.Dock="Left" Width="150" Height="210" Margin="0,0,16,0"
+                            Background="{StaticResource AccentSoftBrush}" CornerRadius="6">
+                        <Grid>
+                            <TextBlock x:Name="CoverPlaceholder" Text="无封面" Style="{StaticResource Muted}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Image x:Name="Cover" Stretch="UniformToFill" />
+                        </Grid>
+                    </Border>
+                    <StackPanel>
+                        <TextBlock x:Name="OriginalName" Style="{StaticResource Muted}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="Meta" Style="{StaticResource H2}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                        <TextBlock x:Name="Summary" Style="{StaticResource Muted}" Margin="0,10,0,0"
+                                   TextWrapping="Wrap" LineHeight="19" />
+                        <WrapPanel x:Name="Tags" Margin="0,10,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <TextBlock Text="选集" Style="{StaticResource H2}" Margin="0,4,0,8" />
+                <ItemsControl x:Name="Episodes">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+                <Button x:Name="MoreEpisodes" Style="{StaticResource Link}" Content="加载更多集数"
+                        HorizontalAlignment="Left" Margin="0,6,0,0" Click="OnMoreEpisodes" Visibility="Collapsed" />
+
+                <TextBlock Text="播放源" Style="{StaticResource H2}" Margin="0,18,0,8" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Flat}" Content="本地文件…" Click="OnPickFile" Margin="8,0,0,0" />
+                    <TextBox x:Name="SourceInput" Style="{StaticResource Input}" VerticalContentAlignment="Center" />
+                </DockPanel>
+                <DockPanel Margin="0,8,0,0">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Flat}" Content="播放选中集" Click="OnPlay" />
+                    <TextBlock x:Name="SourceHint" Style="{StaticResource Muted}" VerticalAlignment="Center"
+                               Text="直链支持 {ep} 占位符代表集数，填一次后点任意剧集即可直接播放" />
+                </DockPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

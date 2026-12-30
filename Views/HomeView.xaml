@@ -1,0 +1,14 @@
+<UserControl x:Class="AnimekoWin.Views.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock x:Name="SeasonTitle" DockPanel.Dock="Left" Style="{StaticResource H1}" Text="新番时间表" VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource Flat}" Content="刷新" Click="OnRefresh" />
+            <TextBlock x:Name="Status" DockPanel.Dock="Right" Style="{StaticResource Muted}"
+                       Margin="0,0,12,0" VerticalAlignment="Center" Text="" />
+        </DockPanel>
+        <Grid x:Name="WeekHost" />
+    </DockPanel>
+</UserControl>

@@ -1,0 +1,73 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net.Http;
+using System.Windows;
+using System.Windows.Media.Imaging;
+
+namespace AnimekoWin.Services;
+
+/// <summary>
+/// 封面异步加载：3 秒硬超时 + 内存缓存 + 失败 host 熔断。
+/// 不让 WPF 的 BitmapImage(Uri) 在不可达 CDN 上挂几十秒。
+/// </summary>
+public static class ImageLoader
+{
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        MaxConnectionsPerServer = 4,
+        ConnectTimeout = TimeSpan.FromSeconds(2),
+    }) { Timeout = TimeSpan.FromSeconds(3) };
+
+    private static readonly ConcurrentDictionary<string, BitmapImage?> Memory = new();
+    private static readonly ConcurrentDictionary<string, byte> FailedHosts = new();
+
+    public static async Task<BitmapImage?> GetAsync(string? url, int decodeWidth = 180)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return null;
+        if (FailedHosts.ContainsKey(uri.Host)) return null;
+        if (Memory.TryGetValue(url, out var cached)) return cached;
+
+        byte[] bytes;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            bytes = await Http.GetByteArrayAsync(uri, cts.Token);
+            if (bytes.Length == 0 || bytes.Length > 4 * 1024 * 1024)
+            {
+                Memory[url] = null;
+                return null;
+            }
+        }
+        catch (Exception)
+        {
+            FailedHosts[uri.Host] = 0;
+            Memory[url] = null;
+            return null;
+        }
+
+        try
+        {
+            var image = await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                var bmp = new BitmapImage();
+                using var ms = new MemoryStream(bytes);
+                bmp.BeginInit();
+                bmp.StreamSource = ms;
+                bmp.DecodePixelWidth = decodeWidth;
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            });
+            Memory[url] = image;
+            return image;
+        }
+        catch (Exception)
+        {
+            Memory[url] = null;
+            return null;
+        }
+    }
+}
