@@ -1,30 +1,31 @@
 using System.Text.Json;
+using AnimekoWin.Contracts;
 using AnimekoWin.Models;
 
 namespace AnimekoWin.Services;
 
-/// <summary>观看历史本地 JSON 文件，启动时读入内存，写入原子替换。</summary>
-public static class HistoryStore
+/// <summary>观看历史：启动时读入内存，写入原子替换。组合根保证单例。</summary>
+public sealed class HistoryStore : IHistoryStore
 {
     private static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "AnimekoWin", "history.json");
 
-    private static readonly object Gate = new();
-    private static readonly Dictionary<string, WatchRecord> Records = new();
-    private static bool _loaded;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, WatchRecord> _records = new();
+    private bool _loaded;
 
-    public static IReadOnlyList<WatchRecord> All()
+    public IReadOnlyList<WatchRecord> All()
     {
         EnsureLoaded();
-        lock (Gate)
-            return Records.Values.OrderByDescending(r => r.UpdatedAt).ToList();
+        lock (_gate)
+            return _records.Values.OrderByDescending(r => r.UpdatedAt).ToList();
     }
 
-    private static void EnsureLoaded()
+    private void EnsureLoaded()
     {
         if (_loaded) return;
-        lock (Gate)
+        lock (_gate)
         {
             if (_loaded) return;
             _loaded = true;
@@ -34,13 +35,13 @@ public static class HistoryStore
                 var list = JsonSerializer.Deserialize<List<WatchRecord>>(File.ReadAllText(FilePath));
                 if (list is null) return;
                 foreach (var r in list)
-                    if (!string.IsNullOrEmpty(r.Key)) Records[r.Key] = r;
+                    if (!string.IsNullOrEmpty(r.Key)) _records[r.Key] = r;
             }
             catch (Exception) { /* 损坏文件不阻塞启动 */ }
         }
     }
 
-    public static WatchRecord Upsert(PlayRequest req, double position, double duration)
+    public WatchRecord Upsert(PlayRequest req, double position, double duration)
     {
         EnsureLoaded();
         var rec = new WatchRecord
@@ -54,29 +55,29 @@ public static class HistoryStore
             Duration = Math.Round(duration, 2),
             UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         };
-        lock (Gate) { Records[rec.Key] = rec; Flush(); }
+        lock (_gate) { _records[rec.Key] = rec; Flush(); }
         return rec;
     }
 
-    public static void Delete(string key)
+    public void Delete(string key)
     {
         EnsureLoaded();
-        lock (Gate) { if (Records.Remove(key)) Flush(); }
+        lock (_gate) { if (_records.Remove(key)) Flush(); }
     }
 
-    public static void Clear()
+    public void Clear()
     {
         EnsureLoaded();
-        lock (Gate) { if (Records.Count > 0) { Records.Clear(); Flush(); } }
+        lock (_gate) { if (_records.Count > 0) { _records.Clear(); Flush(); } }
     }
 
-    private static void Flush()
+    private void Flush()
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(Records.Values.ToList()));
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_records.Values.ToList()));
             File.Move(tmp, FilePath, true);
         }
         catch (Exception) { /* 写失败不影响播放 */ }

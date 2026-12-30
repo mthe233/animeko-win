@@ -1,11 +1,13 @@
 using System.Windows;
 using System.Windows.Controls;
+using AnimekoWin.Contracts;
 using AnimekoWin.Models;
 using AnimekoWin.Views;
 
 namespace AnimekoWin;
 
-public partial class MainWindow : Window
+/// <summary>主窗口：实现导航接口 + 页面缓存。视图只认 INavigationService。</summary>
+public partial class MainWindow : Window, INavigationService
 {
     private readonly Dictionary<string, UserControl> _cache = new();
     private string _current = "";
@@ -13,6 +15,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AppServices.Instance.Navigation = this;
         Navigate("Home");
     }
 

@@ -1,9 +1,10 @@
 using System.Text.Json;
+using AnimekoWin.Contracts;
 
 namespace AnimekoWin.Services;
 
-/// <summary>本地 JSON 缓存：启动先读缓存渲染，后台再刷新，首屏不等网络。</summary>
-public static class Cache
+/// <summary>本地 JSON 缓存实现，原子替换写入，失败不影响功能。</summary>
+public sealed class JsonCacheStore : ICacheStore
 {
     private static readonly string Dir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -11,12 +12,12 @@ public static class Cache
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
-    static Cache() => Directory.CreateDirectory(Dir);
+    static JsonCacheStore() => Directory.CreateDirectory(Dir);
 
     private static string PathOf(string key) =>
         Path.Combine(Dir, string.Concat(key.Select(c => char.IsLetterOrDigit(c) ? c : '_')) + ".json");
 
-    public static async Task<T?> Read<T>(string key) where T : class
+    public async Task<T?> ReadAsync<T>(string key) where T : class
     {
         try
         {
@@ -28,7 +29,7 @@ public static class Cache
         catch (Exception) { return null; }
     }
 
-    public static async Task Write<T>(string key, T value)
+    public async Task WriteAsync<T>(string key, T value)
     {
         try
         {

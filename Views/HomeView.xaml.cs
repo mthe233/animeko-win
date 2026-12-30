@@ -1,20 +1,26 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using AnimekoWin.Contracts;
 using AnimekoWin.Models;
 using AnimekoWin.Services;
 
 namespace AnimekoWin.Views;
 
+/// <summary>
+/// 周一到周天新番时间表。数据由 IScheduleService 分好组，这里只负责渲染：
+/// 左边封面缩略图，右边中文名 + 播出时间/集数。
+/// </summary>
 public partial class HomeView : UserControl, IView
 {
     private static readonly string[] DayNames = { "周一", "周二", "周三", "周四", "周五", "周六", "周天" };
-    private readonly MainWindow _window;
+    private readonly INavigationService _window;
     private readonly ListBox[] _lists = new ListBox[7];
     private bool _initialized;
-    private CancellationTokenSource? _refreshCts;
+    private CancellationTokenSource? _cts;
 
-    public HomeView(MainWindow window)
+    public HomeView(INavigationService window)
     {
         InitializeComponent();
         _window = window;
@@ -25,7 +31,7 @@ public partial class HomeView : UserControl, IView
     {
         if (_initialized) return;
         _initialized = true;
-        _ = LoadAsync(showCachedFirst: true);
+        _ = LoadAsync();
     }
 
     private void BuildColumns()
@@ -69,97 +75,123 @@ public partial class HomeView : UserControl, IView
         }
     }
 
-    private async Task LoadAsync(bool showCachedFirst)
+    /// <summary>缓存优先：首屏不等网络，随后后台刷新并覆盖。</summary>
+    private async Task LoadAsync()
     {
-        _refreshCts?.Cancel();
-        _refreshCts = new CancellationTokenSource();
-        var ct = _refreshCts.Token;
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        var service = AppServices.Instance.Schedule;
 
-        if (showCachedFirst)
+        var cached = await service.GetAsync(cachedFirst: true, ct);
+        if (cached is { Total: > 0 } && !ct.IsCancellationRequested)
         {
-            var cached = await Cache.Read<SeasonResponse>("season");
-            if (cached is { List.Count: > 0 })
-            {
-                Render(cached);
-                Status.Text = "本地缓存 · 正在刷新";
-            }
+            Render(cached, ct);
+            Status.Text = "本地缓存 · 正在刷新";
         }
 
         Status.Text = "加载中…";
-        SeasonResponse? season = null;
-        var latest = await AniApi.LatestSeasons(ct);
-        if (latest?.List.Count > 0)
-        {
-            var id = latest.List[0].SeasonId?.Id;
-            if (!string.IsNullOrEmpty(id)) season = await AniApi.Season(id, ct);
-            if (season is null && latest.List[0].List.Count > 0)
-                season = new SeasonResponse { SeasonId = latest.List[0].SeasonId, List = latest.List[0].List };
-        }
+        var week = await service.GetAsync(cachedFirst: false, ct);
         if (ct.IsCancellationRequested) return;
-
-        if (season is { List.Count: > 0 })
+        if (week is { Total: > 0 })
         {
-            Render(season);
-            Status.Text = $"{season.List.Count} 部 · 已更新";
-            await Cache.Write("season", season);
+            Render(week, ct);
+            Status.Text = $"{week.Total} 条 · 已更新";
         }
-        else
+        else if (cached is { Total: > 0 })
         {
             Status.Text = "网络不可用，显示本地缓存";
         }
+        else
+        {
+            Status.Text = "时间表加载失败";
+        }
     }
 
-    private void Render(SeasonResponse season)
+    private void Render(WeekSchedule week, CancellationToken ct)
     {
-        var sid = season.SeasonId;
-        SeasonTitle.Text = sid is null ? "新番时间表" : $"{sid.Year} {TranslateSeason(sid.Season)} 新番时间表";
-        var groups = new List<(TimeOnly Time, ScheduleItem Item)>[7];
-        for (var i = 0; i < 7; i++) groups[i] = new();
-
-        foreach (var item in season.List)
-        {
-            if (!DateTimeOffset.TryParse(item.Begin, out var begin)) continue;
-            var local = begin.ToOffset(TimeSpan.FromHours(8));
-            var day = ((int)local.DayOfWeek + 6) % 7; // 周一=0 … 周天=6
-            groups[day].Add((TimeOnly.FromTimeSpan(local.TimeOfDay), item));
-        }
-
+        SeasonTitle.Text = string.IsNullOrEmpty(week.Title) ? "新番时间表" : week.Title;
         for (var i = 0; i < 7; i++)
         {
             var list = _lists[i];
             list.Items.Clear();
-            foreach (var (time, item) in groups[i].OrderBy(x => x.Time))
-            {
-                var label = !string.IsNullOrEmpty(item.Name) ? item.Name : (item.Aliases.FirstOrDefault() ?? "未知条目");
-                var btn = new Button
-                {
-                    Style = (Style)FindResource("Flat"),
-                    Content = $"{time:HH:mm}  {label}",
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Margin = new Thickness(0, 0, 0, 5),
-                    Padding = new Thickness(8, 5, 8, 5),
-                    Tag = item.BangumiId,
-                    ToolTip = item.Aliases.FirstOrDefault(),
-                };
-                btn.Click += OnItemClick;
-                list.Items.Add(btn);
-            }
+            foreach (var entry in week.Days[i])
+                list.Items.Add(BuildRow(entry, ct));
         }
     }
 
-    private static string TranslateSeason(string s) => s?.ToUpperInvariant() switch
+    /// <summary>一行：左 48x64 封面缩略图，右中文名 + 时间/集数。</summary>
+    private Button BuildRow(ScheduleEntry entry, CancellationToken ct)
     {
-        "WINTER" => "冬季",
-        "SPRING" => "春季",
-        "SUMMER" => "夏季",
-        "AUTUMN" => "秋季",
-        _ => s ?? "",
-    };
+        var image = new Image
+        {
+            Width = 48,
+            Height = 64,
+            Stretch = Stretch.UniformToFill,
+        };
+        var cover = new Grid
+        {
+            Width = 48,
+            Height = 64,
+            Margin = new Thickness(0, 0, 8, 0),
+            ClipToBounds = true,
+        };
+        cover.Children.Add(new Border
+        {
+            Background = (SolidColorBrush)FindResource("AccentSoftBrush"),
+            CornerRadius = new CornerRadius(4),
+        });
+        cover.Children.Add(image);
+        DockPanel.SetDock(cover, Dock.Left);
+
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock
+        {
+            Text = entry.Title,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (SolidColorBrush)FindResource("TextBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxHeight = 38,
+            ToolTip = entry.Title,
+        });
+        if (!string.IsNullOrEmpty(entry.Subtitle))
+            text.Children.Add(new TextBlock
+            {
+                Text = entry.Subtitle,
+                Style = (Style)FindResource("Muted"),
+                Margin = new Thickness(0, 3, 0, 0),
+            });
+
+        var panel = new DockPanel();
+        panel.Children.Add(cover);
+        panel.Children.Add(text);
+
+        var btn = new Button
+        {
+            Style = (Style)FindResource("Flat"),
+            Content = panel,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 6),
+            Padding = new Thickness(6, 6, 6, 6),
+            Tag = entry.SubjectId,
+        };
+        btn.Click += OnItemClick;
+        _ = LoadCover(image, entry.Cover, ct);
+        return btn;
+    }
+
+    private static async Task LoadCover(Image image, string url, CancellationToken ct)
+    {
+        var bmp = await ImageLoader.GetAsync(url, 48, ct);
+        if (bmp is BitmapImage && !ct.IsCancellationRequested)
+            image.Source = bmp;
+    }
 
     private void OnItemClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: int id } && id > 0) _window.OpenSubject(id);
     }
 
-    private void OnRefresh(object sender, RoutedEventArgs e) => _ = LoadAsync(showCachedFirst: false);
+    private void OnRefresh(object sender, RoutedEventArgs e) => _ = LoadAsync();
 }

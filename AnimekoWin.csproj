@@ -20,6 +20,7 @@
   <!-- WPF SDK 的隐式 using 不含 System.IO，这里补齐文件/路径相关全局引用 -->
   <ItemGroup>
     <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
   </ItemGroup>
 
 </Project>

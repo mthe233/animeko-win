@@ -1,17 +1,17 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using AnimekoWin.Contracts;
 using AnimekoWin.Models;
-using AnimekoWin.Services;
 
 namespace AnimekoWin.Views;
 
 /// <summary>观看历史页：读取本地文件记录，支持续播、单条删除与清空。</summary>
 public partial class HistoryView : UserControl, IView
 {
-    private readonly MainWindow _window;
+    private readonly INavigationService _window;
 
-    public HistoryView(MainWindow window)
+    public HistoryView(INavigationService window)
     {
         InitializeComponent();
         _window = window;
@@ -24,7 +24,7 @@ public partial class HistoryView : UserControl, IView
     private async void Reload()
     {
         // 文件 IO 放到线程池，避免记录较多时阻塞 UI 线程
-        var list = await Task.Run(() => HistoryStore.All());
+        var list = await Task.Run(() => AppServices.Instance.History.All());
         Records.Items.Clear();
         foreach (var rec in list) Records.Items.Add(BuildRow(rec));
         Status.Text = list.Count == 0 ? "" : $"{list.Count} 条";
@@ -115,7 +115,7 @@ public partial class HistoryView : UserControl, IView
     private void OnDelete(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string key }) return;
-        HistoryStore.Delete(key);
+        AppServices.Instance.History.Delete(key);
         Reload();
     }
 
@@ -123,7 +123,7 @@ public partial class HistoryView : UserControl, IView
     {
         if (MessageBox.Show("确定清空全部观看历史？", "Animeko",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        HistoryStore.Clear();
+        AppServices.Instance.History.Clear();
         Reload();
     }
 }

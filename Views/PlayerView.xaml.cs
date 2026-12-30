@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using AnimekoWin.Contracts;
 using AnimekoWin.Models;
 using AnimekoWin.Services;
 
@@ -12,7 +13,7 @@ namespace AnimekoWin.Views;
 /// </summary>
 public partial class PlayerView : UserControl, IView
 {
-    private readonly MainWindow _window;
+    private readonly INavigationService _window;
     private readonly DispatcherTimer _clock;
     private readonly DispatcherTimer _seekDebounce;
 
@@ -26,7 +27,7 @@ public partial class PlayerView : UserControl, IView
     private bool _syncing;
     private DateTime _lastSave;
 
-    public PlayerView(MainWindow window)
+    public PlayerView(INavigationService window)
     {
         InitializeComponent();
         _window = window;
@@ -210,7 +211,7 @@ public partial class PlayerView : UserControl, IView
         var now = DateTime.UtcNow;
         if (!force && (now - _lastSave).TotalSeconds < 5) return;
         _lastSave = now;
-        HistoryStore.Upsert(_request, Player.Position.TotalSeconds, _duration.TotalSeconds);
+        AppServices.Instance.History.Upsert(_request, Player.Position.TotalSeconds, _duration.TotalSeconds);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)

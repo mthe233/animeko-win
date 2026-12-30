@@ -1,21 +1,29 @@
 using System.Windows;
 using System.Windows.Controls;
+using AnimekoWin.Contracts;
 using AnimekoWin.Models;
 using AnimekoWin.Services;
 using Microsoft.Win32;
 
 namespace AnimekoWin.Views;
 
+/// <summary>
+/// 条目详情。播放源由 IPlaybackSourceProvider 自动解析，点集数直接播放，不再要求手填直链。
+/// 手动直链/本地文件仅作为在线源不可用时的回退。
+/// </summary>
 public partial class SubjectView : UserControl, IView
 {
-    private readonly MainWindow _window;
+    private readonly INavigationService _window;
     private SubjectItem? _subject;
     private List<EpisodeItem> _eps = new();
+    private List<int> _episodeSorts = new();
+    private PlaySource? _playSource;
+    private int _resolvedId;
     private int _shown;
     private int _selectedEp;
     private CancellationTokenSource? _cts;
 
-    public SubjectView(MainWindow window)
+    public SubjectView(INavigationService window)
     {
         InitializeComponent();
         _window = window;
@@ -29,21 +37,29 @@ public partial class SubjectView : UserControl, IView
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         _subject = null;
+        _playSource = null;
+        _resolvedId = 0;
+        _episodeSorts = new List<int>();
+        Episodes.Items.Clear();
         Status.Text = "加载中…";
         _ = LoadAsync(id, ct);
     }
 
     private async Task LoadAsync(int id, CancellationToken ct)
     {
-        var cached = await Cache.Read<SubjectItem>($"subject_{id}");
+        var cached = await AppServices.Instance.Cache.ReadAsync<SubjectItem>($"subject_{id}");
         if (cached is not null && !ct.IsCancellationRequested) Render(cached);
 
-        var detail = await AniApi.Subject(id, ct);
+        var detail = await AppServices.Instance.AniApi.SubjectAsync(id, ct);
         if (ct.IsCancellationRequested) return;
-        if (detail is null) { Status.Text = "详情获取失败，显示本地缓存"; return; }
+        if (detail is null)
+        {
+            if (_subject is not null) _ = ResolveSourceAsync(_subject, ct);
+            else Status.Text = "详情获取失败";
+            return;
+        }
         Render(detail);
-        Status.Text = "";
-        await Cache.Write($"subject_{id}", detail);
+        await AppServices.Instance.Cache.WriteAsync($"subject_{id}", detail);
     }
 
     private void Render(SubjectItem item)
@@ -56,6 +72,7 @@ public partial class SubjectView : UserControl, IView
             .Where(e => e.Type == "MAIN" && int.TryParse(e.Sort, out var n) && n > 0)
             .OrderBy(e => int.Parse(e.Sort))
             .ToList();
+        _episodeSorts = _eps.Select(e => int.Parse(e.Sort)).ToList();
         var meta = string.Join(" · ", new[] {
             item.AirDate, !string.IsNullOrEmpty(item.Score) ? $"评分 {item.Score}" : "",
             item.Rank > 0 ? $"排名 #{item.Rank}" : "", $"{_eps.Count} 集正片" }
@@ -86,12 +103,38 @@ public partial class SubjectView : UserControl, IView
 
         _ = LoadCover(item.Cover);
         _ = LoadSourceTemplate(item.Id);
+        if (_cts is not null) _ = ResolveSourceAsync(item, _cts.Token);
+    }
+
+    /// <summary>按中文名自动匹配在线源并拿到每集 MP4 直链，结果按条目缓存。</summary>
+    private async Task ResolveSourceAsync(SubjectItem item, CancellationToken ct)
+    {
+        if (_resolvedId == item.Id) return;
+        _resolvedId = item.Id;
+        Status.Text = "正在查找在线播放源…";
+
+        var src = await AppServices.Instance.Playback.ResolveAsync(item, ct);
+        if (ct.IsCancellationRequested || _subject?.Id != item.Id) return;
+
+        if (src is { Episodes.Count: > 0 })
+        {
+            _playSource = src;
+            _episodeSorts = src.Episodes.Select(e => e.Sort).Distinct().OrderBy(n => n).ToList();
+            _shown = 0;
+            Episodes.Items.Clear();
+            AppendEpisodes();
+            Status.Text = $"在线源：{src.MatchedTitle} · {src.Episodes.Count} 集（点集数直接播放）";
+        }
+        else
+        {
+            Status.Text = "未找到在线源，可手动填写直链或本地文件";
+        }
     }
 
     /// <summary>上次用过的播放源模板按条目缓存，避免每次重复输入。</summary>
     private async Task LoadSourceTemplate(int id)
     {
-        var tpl = await Cache.Read<string>($"source_{id}");
+        var tpl = await AppServices.Instance.Cache.ReadAsync<string>($"source_{id}");
         if (!string.IsNullOrEmpty(tpl) && _subject is not null && _subject.Id == id && SourceInput.Text.Length == 0)
             SourceInput.Text = tpl;
     }
@@ -110,9 +153,8 @@ public partial class SubjectView : UserControl, IView
     private void AppendEpisodes()
     {
         const int batch = 60;
-        foreach (var ep in _eps.Skip(_shown).Take(batch))
+        foreach (var n in _episodeSorts.Skip(_shown).Take(batch))
         {
-            var n = int.Parse(ep.Sort);
             var btn = new Button
             {
                 Style = (Style)FindResource("Flat"),
@@ -125,8 +167,8 @@ public partial class SubjectView : UserControl, IView
             btn.Click += OnEpisodeClick;
             Episodes.Items.Add(btn);
         }
-        _shown = Math.Min(_eps.Count, _shown + batch);
-        MoreEpisodes.Visibility = _shown < _eps.Count ? Visibility.Visible : Visibility.Collapsed;
+        _shown = Math.Min(_episodeSorts.Count, _shown + batch);
+        MoreEpisodes.Visibility = _shown < _episodeSorts.Count ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnMoreEpisodes(object sender, RoutedEventArgs e) => AppendEpisodes();
@@ -138,7 +180,7 @@ public partial class SubjectView : UserControl, IView
         foreach (var child in Episodes.Items.OfType<Button>())
             child.Background = (System.Windows.Media.SolidColorBrush)FindResource("PanelBrush");
         btn.Background = (System.Windows.Media.SolidColorBrush)FindResource("AccentSoftBrush");
-        if (!string.IsNullOrWhiteSpace(SourceInput.Text)) StartPlay();
+        StartPlay();
     }
 
     private string? GetSource()
@@ -156,12 +198,33 @@ public partial class SubjectView : UserControl, IView
     private void StartPlay()
     {
         if (_subject is null) { Status.Text = "条目尚未加载"; return; }
-        var template = GetSource();
-        if (template is null) { Status.Text = "请填写有效的视频直链或本地文件路径"; return; }
         if (_selectedEp == 0) _selectedEp = 1;
-        // 模板里的 {ep} 替换成当前集数，点任意剧集即可直接播放
+
+        // 在线源命中该集 → 直接播，无需任何输入
+        var online = _playSource?.Episodes.FirstOrDefault(e => e.Sort == _selectedEp);
+        if (online is not null)
+        {
+            _window.OpenPlayer(new PlayRequest
+            {
+                SubjectId = _subject.Id,
+                Title = _subject.Title,
+                Ep = _selectedEp,
+                Source = online.Url,
+            });
+            return;
+        }
+
+        // 回退：手动直链（支持 {ep} 模板）或本地文件
+        var template = GetSource();
+        if (template is null)
+        {
+            Status.Text = _resolvedId == _subject.Id
+                ? "在线源暂无该集，可手动填写直链或本地文件"
+                : "正在查找在线播放源，请稍候重试";
+            return;
+        }
         var source = template.Replace("{ep}", _selectedEp.ToString(), StringComparison.OrdinalIgnoreCase);
-        _ = Cache.Write($"source_{_subject.Id}", template);
+        _ = AppServices.Instance.Cache.WriteAsync($"source_{_subject.Id}", template);
         _window.OpenPlayer(new PlayRequest
         {
             SubjectId = _subject.Id,

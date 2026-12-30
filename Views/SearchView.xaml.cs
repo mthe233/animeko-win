@@ -1,19 +1,19 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using AnimekoWin.Contracts;
 using AnimekoWin.Models;
-using AnimekoWin.Services;
 
 namespace AnimekoWin.Views;
 
 public partial class SearchView : UserControl, IView
 {
-    private readonly MainWindow _window;
+    private readonly INavigationService _window;
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _debounce;
     private string _last = "";
 
-    public SearchView(MainWindow window)
+    public SearchView(INavigationService window)
     {
         InitializeComponent();
         _window = window;
@@ -44,7 +44,7 @@ public partial class SearchView : UserControl, IView
         var ct = _cts.Token;
         Status.Text = "搜索中…";
         var sw = Stopwatch.StartNew();
-        var result = await AniApi.Search(q, ct);
+        var result = await AppServices.Instance.AniApi.SearchAsync(q, ct);
         if (ct.IsCancellationRequested) return;
         sw.Stop();
         if (result is null) { Status.Text = "搜索失败，检查网络"; return; }
